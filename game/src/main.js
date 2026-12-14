@@ -323,26 +323,17 @@ function drawUnit(u, now) {
   text(String(u.hp), cx, cy0 + 41.5, 10, '#fff', 'center', 800);
 }
 
-// Enemy intent telegraph: tiles any living enemy could attack on its next
-// turn (its reachable spots x its range band). Cached per board state.
-let dangerCache = { sig: '', set: new Set() };
-function dangerTiles() {
-  const sig = g.units.map(u => u.uid + u.x + ',' + u.y + ',' + u.hp).join('|');
-  if (dangerCache.sig === sig) return dangerCache.set;
-  const set = new Set();
-  for (const e of L.alive(g, 'enemy')) {
-    const reach = L.reachable(g, e);
-    const spots = [{ x: e.x, y: e.y }].concat(
-      [...reach.tiles.keys()].map(k => { const [x, y] = k.split(',').map(Number); return { x, y }; }));
-    for (const s of spots) {
-      for (let x = 0; x < L.W; x++) for (let y = 0; y < L.H; y++) {
-        const d = Math.abs(x - s.x) + Math.abs(y - s.y);
-        if (d >= e.rMin && d <= e.rMax) set.add(x + ',' + y);
-      }
-    }
-  }
-  dangerCache = { sig, set };
-  return set;
+// Enemy intent telegraph: could any living enemy attack the selected hero
+// if it moves to (x, y)? L.dangerFor evaluates the board with the hero
+// already at the destination, so its origin no longer blocks enemy paths.
+// Cached per board state + selected hero + destination.
+let dangerCache = { sig: '', map: new Map() };
+function dangerAt(x, y) {
+  const sig = selected.uid + '|' + g.units.map(u => u.uid + u.x + ',' + u.y + ',' + u.hp).join('|');
+  if (dangerCache.sig !== sig) dangerCache = { sig, map: new Map() };
+  const k = x + ',' + y;
+  if (!dangerCache.map.has(k)) dangerCache.map.set(k, L.dangerFor(g, selected, x, y));
+  return dangerCache.map.get(k);
 }
 
 function drawBoard(now) {
@@ -352,13 +343,12 @@ function drawBoard(now) {
   ctx.strokeStyle = 'rgba(255,179,71,.5)'; ctx.lineWidth = 2.5; ctx.stroke();
   for (let y = 0; y < L.H; y++) for (let x = 0; x < L.W; x++) drawTerrain(x, y, g.terrain[y][x], now);
   if (selected && reach) {
-    const danger = dangerTiles();
     for (const k of reach.tiles.keys()) {
       const [x, y] = k.split(',').map(Number);
       ctx.fillStyle = 'rgba(87,199,255,.38)';
       rr(BX + x * TILE + 5, BY + y * TILE + 5, TILE - 10, TILE - 10, 12); ctx.fill();
       ctx.strokeStyle = 'rgba(160,225,255,.9)'; ctx.lineWidth = 2; ctx.stroke();
-      if (danger.has(k)) { // enemy can hit this tile next turn
+      if (dangerAt(x, y)) { // enemy can hit this tile next turn
         ctx.fillStyle = '#ff5d5d';
         ctx.beginPath(); ctx.arc(BX + x * TILE + TILE - 16, BY + y * TILE + 16, 7, 0, 7); ctx.fill();
         ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();

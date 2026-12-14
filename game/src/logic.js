@@ -182,6 +182,30 @@
     return path;
   }
 
+  // Enemy-intent telegraph for one destination tile: could any living enemy
+  // attack a hero standing at (dx, dy) on its next turn? Evaluated with the
+  // hero already moved there, so its origin tile no longer blocks enemy
+  // paths (and the destination itself blocks enemy landing). Based on the
+  // current board only; enemies unblocking each other is not predicted.
+  function dangerFor(g, hero, dx, dy) {
+    const ox = hero.x, oy = hero.y;
+    hero.x = dx; hero.y = dy;
+    try {
+      for (const e of alive(g, 'enemy')) {
+        const reach = reachable(g, e);
+        const spots = [{ x: e.x, y: e.y }].concat(
+          [...reach.tiles.keys()].map(k => { const [x, y] = k.split(',').map(Number); return { x, y }; }));
+        for (const s of spots) {
+          const d = Math.abs(dx - s.x) + Math.abs(dy - s.y);
+          if (d >= e.rMin && d <= e.rMax) return true;
+        }
+      }
+      return false;
+    } finally {
+      hero.x = ox; hero.y = oy;
+    }
+  }
+
   function attackTargets(g, unit, fromX, fromY) {
     const from = { x: fromX == null ? unit.x : fromX, y: fromY == null ? unit.y : fromY };
     return alive(g).filter(u => u.side !== unit.side &&
@@ -292,7 +316,7 @@
 
   return {
     W, H, TERRAIN, TYPES, LEVELS, newGame, alive, unitAt, terrainAt,
-    reachable, pathTo, attackTargets, attack, moveUnit, startTurn,
+    reachable, pathTo, dangerFor, attackTargets, attack, moveUnit, startTurn,
     enemyPlan, applyEnemyTurn, checkWinner, stars, dist,
   };
 });
