@@ -24,6 +24,7 @@ const STR = {
     lvNames: ['First Embers', 'Forest Cover', 'The Choke Point', 'Spring Race', 'Brute Siege'],
     winLine: (lv, t, s) => `I cleared Ember Tactics level ${lv} in ${t} turns ${'★'.repeat(s)}${'☆'.repeat(3 - s)} — can you beat it?`,
     heroesLeft: n => `${n} hero${n === 1 ? '' : 'es'} standing`, hp:'HP', atk:'ATK', def:'DEF', move:'MOVE', rng:'RNG',
+    danger: '● = enemy can hit there',
   },
   zh: {
     title: '燼火戰棋', subtitle: '三位英雄，五座戰場，毫不留情。',
@@ -40,6 +41,7 @@ const STR = {
     lvNames: ['初燃之燼', '森林掩護', '隘口之戰', '泉水競逐', '蠻獸圍城'],
     winLine: (lv, t, s) => `我用 ${t} 回合通過燼火戰棋第 ${lv} 關 ${'★'.repeat(s)}${'☆'.repeat(3 - s)}——你能贏嗎？`,
     heroesLeft: n => `${n} 位英雄存活`, hp:'生命', atk:'攻擊', def:'防禦', move:'移動', rng:'射程',
+    danger: '● 紅點＝敵人可打',
   },
   es: {
     title: 'TÁCTICAS DE BRASAS', subtitle: 'Tres héroes. Cinco campos de batalla. Sin piedad.',
@@ -56,11 +58,17 @@ const STR = {
     lvNames: ['Primeras Brasas', 'Cobertura del Bosque', 'El Cuello de Botella', 'Carrera a la Fuente', 'Asedio del Brutamontes'],
     winLine: (lv, t, s) => `Superé el nivel ${lv} de Tácticas de Brasas en ${t} turnos ${'★'.repeat(s)}${'☆'.repeat(3 - s)} — ¿puedes superarlo?`,
     heroesLeft: n => `${n} héroe${n === 1 ? '' : 's'} en pie`, hp:'PV', atk:'ATQ', def:'DEF', move:'MOV', rng:'ALC',
+    danger: '● = el enemigo alcanza',
   },
 };
 let lang = localStorage.getItem('ember-lang') || 'en';
 if (!STR[lang]) lang = 'en';
 const t = () => STR[lang];
+function applyLang() {
+  document.title = t().title;
+  document.documentElement.lang = lang === 'zh' ? 'zh-Hant' : lang;
+}
+applyLang();
 
 // ---------- state ----------
 let screen = 'title'; // title | play | end
@@ -299,6 +307,28 @@ function drawUnit(u, now) {
   text(String(u.hp), cx, cy0 + 41.5, 10, '#fff', 'center', 800);
 }
 
+// Enemy intent telegraph: tiles any living enemy could attack on its next
+// turn (its reachable spots x its range band). Cached per board state.
+let dangerCache = { sig: '', set: new Set() };
+function dangerTiles() {
+  const sig = g.units.map(u => u.uid + u.x + ',' + u.y + ',' + u.hp).join('|');
+  if (dangerCache.sig === sig) return dangerCache.set;
+  const set = new Set();
+  for (const e of L.alive(g, 'enemy')) {
+    const reach = L.reachable(g, e);
+    const spots = [{ x: e.x, y: e.y }].concat(
+      [...reach.tiles.keys()].map(k => { const [x, y] = k.split(',').map(Number); return { x, y }; }));
+    for (const s of spots) {
+      for (let x = 0; x < L.W; x++) for (let y = 0; y < L.H; y++) {
+        const d = Math.abs(x - s.x) + Math.abs(y - s.y);
+        if (d >= e.rMin && d <= e.rMax) set.add(x + ',' + y);
+      }
+    }
+  }
+  dangerCache = { sig, set };
+  return set;
+}
+
 function drawBoard(now) {
   // frame
   ctx.fillStyle = 'rgba(10,6,24,.55)';
@@ -306,11 +336,17 @@ function drawBoard(now) {
   ctx.strokeStyle = 'rgba(255,179,71,.5)'; ctx.lineWidth = 2.5; ctx.stroke();
   for (let y = 0; y < L.H; y++) for (let x = 0; x < L.W; x++) drawTerrain(x, y, g.terrain[y][x], now);
   if (selected && reach) {
+    const danger = dangerTiles();
     for (const k of reach.tiles.keys()) {
       const [x, y] = k.split(',').map(Number);
       ctx.fillStyle = 'rgba(87,199,255,.38)';
       rr(BX + x * TILE + 5, BY + y * TILE + 5, TILE - 10, TILE - 10, 12); ctx.fill();
       ctx.strokeStyle = 'rgba(160,225,255,.9)'; ctx.lineWidth = 2; ctx.stroke();
+      if (danger.has(k)) { // enemy can hit this tile next turn
+        ctx.fillStyle = '#ff5d5d';
+        ctx.beginPath(); ctx.arc(BX + x * TILE + TILE - 16, BY + y * TILE + 16, 7, 0, 7); ctx.fill();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+      }
     }
   }
   for (const u of g.units) if (u.hp > 0) drawUnit(u, now);
@@ -395,6 +431,7 @@ function drawPlay(now) {
     text(`${t().hp} ${selected.hp}/${selected.maxHp}`, 1138, 196, 22, '#f3ecff', 'center', 700);
     text(`${t().atk} ${selected.atk} · ${t().def} ${selected.def}`, 1138, 230, 20, '#cfc2f2', 'center', 650);
     text(`${t().move} ${selected.move} · ${t().rng} ${selected.rMin}-${selected.rMax}`, 1138, 262, 20, '#cfc2f2', 'center', 650);
+    text(t().danger, 1138, 308, 15, '#ffb3b3', 'center', 650);
   } else {
     L.alive(g, 'hero').forEach((u, i) => {
       text(`${t()[u.type]}  ${t().hp} ${u.hp}/${u.maxHp}${u.acted ? '  ✓' : ''}`,
@@ -549,7 +586,7 @@ function handleButton(id) {
   if (id.startsWith('lang:')) {
     lang = id.slice(5);
     localStorage.setItem('ember-lang', lang);
-    document.documentElement.lang = lang === 'zh' ? 'zh-Hant' : lang;
+    applyLang();
     sfx('select'); return;
   }
   if (id.startsWith('level:')) { startLevel(Number(id.slice(6))); sfx('turn'); return; }
@@ -586,9 +623,13 @@ if (shot === 'play' || shot === 'attack') {
   startLevel(4, 42);
   for (const u of g.units) if (u.side === 'enemy') u.hp = 0;
   g.turn = 7; g.winner = 'hero'; finishGame();
+} else if (shot === 'lose') {
+  startLevel(4, 42);
+  for (const u of g.units) if (u.side === 'hero') u.hp = 0;
+  g.turn = 6; g.winner = 'enemy'; finishGame();
 } else if (params.get('level')) {
   startLevel(Math.min(4, Math.max(0, Number(params.get('level')) - 1)), Number(params.get('seed') || 42));
 }
 window.__ember = { L, get g() { return g; }, startLevel, select, onTap, endTurn,
-  get screen() { return screen; }, setLang: c => { lang = c; } };
+  get screen() { return screen; }, setLang: c => { lang = c; applyLang(); } };
 requestAnimationFrame(render);
