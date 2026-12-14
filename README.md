@@ -28,9 +28,18 @@ your weakest hero, so positioning is everything.
 Levels are pure data (terrain, placements, strategy tag, par turns) in
 `game/src/logic.js`; the engine never hard-codes a level. Each level
 teaches one idea: focus fire → forest cover → choke point → spring race →
-brute siege. A greedy-policy solver playing the shipped rules against the
-shipped enemy AI over 300 seeds per level verified every level winnable
-(win rates 100 / 100 / 100 / 93 / 56%).
+brute siege. Both solvers ship in this repo and play the shipped rules
+(`game/src/logic.js`) against the shipped enemy AI, so the win-rate claims
+below are reproducible with plain Node, no dependencies:
+
+- `node tools/solver-strong.mjs` — strong policy (each hero action scored
+  by simulating the enemy reply on a cloned board), 1000 seeds per level:
+  win rates **100 / 100 / 100 / 99.6 / 99.1%**. A reliable skill-based
+  winning line exists on every level.
+- `node tools/solver.mjs` — deliberately naive greedy policy, 300 seeds
+  per level: win rates 100 / 100 / 100 / 93 / 56%. The gap between the two
+  policies is the difficulty: positioning and focus fire matter, luck
+  barely does.
 
 ## Tech
 
@@ -46,7 +55,10 @@ shipped enemy AI over 300 seeds per level verified every level winnable
 - Headless Chromium playtest with real canvas clicks: select → move →
   attack (damage dealt) → end turn → enemy turn → language switch
   EN/中文/ES → scripted victory → end screen, **zero page errors**
-- Solver: all 5 levels winnable, difficulty curve above
+- Solvers (`tools/solver.mjs`, `tools/solver-strong.mjs`, in-repo and
+  reproducible): all 5 levels winnable, rates above
+- Sandboxed-iframe safe: storage falls back to memory when `localStorage`
+  throws (e.g. `sandbox="allow-scripts"`), game still starts and plays
 - Screenshots are real renders of the shipped code (1280×720 JPEG)
 
 ## Contest

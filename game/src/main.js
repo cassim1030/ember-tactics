@@ -7,6 +7,20 @@ const ctx = cv.getContext('2d');
 const VW = 1280, VH = 720;
 const TILE = 92, BX = 272, BY = 104; // board origin; 8x6 tiles
 
+// ---------- storage: localStorage may throw (sandboxed iframe without
+// allow-same-origin, blocked cookies); fall back to memory, never crash ----------
+const memStore = {};
+const store = {
+  get(k) {
+    try { const v = localStorage.getItem(k); if (v !== null) return v; } catch (e) { /* fall through */ }
+    return k in memStore ? memStore[k] : null;
+  },
+  set(k, v) {
+    memStore[k] = v;
+    try { localStorage.setItem(k, v); } catch (e) { /* memory copy already kept */ }
+  },
+};
+
 // ---------- i18n: whole screen in ONE language at a time ----------
 const STR = {
   en: {
@@ -16,7 +30,7 @@ const STR = {
     how3: '3  Forest gives cover (+2 defence). Ember springs heal. End your turn when done!',
     play: 'PLAY', level: 'Level', turn: 'Turn', yourTurn: 'Your turn', enemyTurn: 'Enemy turn…',
     endTurn: 'END TURN', restart: 'Restart', menu: 'Menu', mute: 'Sound', share: 'Copy result',
-    copied: 'Copied!', win: 'VICTORY!', lose: 'DEFEATED', next: 'Next level', retry: 'Try again',
+    copied: 'Copied!', copyFail: 'Copy failed', win: 'VICTORY!', lose: 'DEFEATED', next: 'Next level', retry: 'Try again',
     hintSelect: 'Tap a hero to select it', hintMove: 'Tap a blue tile to move — or tap a red enemy to attack',
     hintAttack: 'Tap a red enemy to attack, or tap the hero again to finish',
     knight: 'Knight', archer: 'Archer', mage: 'Mage',
@@ -33,7 +47,7 @@ const STR = {
     how3: '3  森林提供掩護（防禦+2），燼火泉會治療。完成後結束回合！',
     play: '開始遊戲', level: '關卡', turn: '回合', yourTurn: '你的回合', enemyTurn: '敵人回合…',
     endTurn: '結束回合', restart: '重開', menu: '選單', mute: '音效', share: '複製戰績',
-    copied: '已複製！', win: '勝利！', lose: '敗北', next: '下一關', retry: '再試一次',
+    copied: '已複製！', copyFail: '複製失敗', win: '勝利！', lose: '敗北', next: '下一關', retry: '再試一次',
     hintSelect: '點一位英雄選取他', hintMove: '點藍格移動——或點紅色敵人直接攻擊',
     hintAttack: '點紅色敵人攻擊，或再點英雄結束行動',
     knight: '騎士', archer: '弓手', mage: '法師',
@@ -50,7 +64,7 @@ const STR = {
     how3: '3  El bosque da cobertura (+2 defensa). Las fuentes curan. ¡Termina tu turno!',
     play: 'JUGAR', level: 'Nivel', turn: 'Turno', yourTurn: 'Tu turno', enemyTurn: 'Turno enemigo…',
     endTurn: 'FIN DEL TURNO', restart: 'Reiniciar', menu: 'Menú', mute: 'Sonido', share: 'Copiar resultado',
-    copied: '¡Copiado!', win: '¡VICTORIA!', lose: 'DERROTA', next: 'Siguiente nivel', retry: 'Reintentar',
+    copied: '¡Copiado!', copyFail: 'No se pudo copiar', win: '¡VICTORIA!', lose: 'DERROTA', next: 'Siguiente nivel', retry: 'Reintentar',
     hintSelect: 'Toca un héroe para seleccionarlo', hintMove: 'Toca una casilla azul para moverte, o un enemigo rojo para atacar',
     hintAttack: 'Toca un enemigo rojo para atacar, o toca el héroe para terminar',
     knight: 'Caballero', archer: 'Arquera', mage: 'Maga',
@@ -61,7 +75,7 @@ const STR = {
     danger: '● = el enemigo alcanza',
   },
 };
-let lang = localStorage.getItem('ember-lang') || 'en';
+let lang = store.get('ember-lang') || 'en';
 if (!STR[lang]) lang = 'en';
 const t = () => STR[lang];
 function applyLang() {
@@ -74,9 +88,11 @@ applyLang();
 let screen = 'title'; // title | play | end
 let g = null, selected = null, reach = null, targets = [];
 let anim = null; // {kind:'enemy'|'floats', ...}
-let floats = [], particles = [], shake = 0, muted = false, toast = '', toastUntil = 0;
-let unlocked = Number(localStorage.getItem('ember-unlocked') || 1);
-let starsByLevel = JSON.parse(localStorage.getItem('ember-stars') || '{}');
+let floats = [], particles = [], shake = 0, muted = false, toast = '', toastUntil = 0, toastOk = true;
+function showToast(str, ok) { toast = str; toastOk = ok; toastUntil = performance.now() + 1800; }
+let unlocked = Math.min(5, Math.max(1, Number(store.get('ember-unlocked')) || 1));
+let starsByLevel = {};
+try { starsByLevel = JSON.parse(store.get('ember-stars') || '{}') || {}; } catch (e) { starsByLevel = {}; }
 const buttons = [];
 
 function startLevel(i, seed) {
@@ -108,8 +124,8 @@ function finishGame() {
     const s = L.stars(g);
     starsByLevel[g.levelIndex] = Math.max(starsByLevel[g.levelIndex] || 0, s);
     unlocked = Math.max(unlocked, Math.min(5, g.levelIndex + 2));
-    localStorage.setItem('ember-stars', JSON.stringify(starsByLevel));
-    localStorage.setItem('ember-unlocked', String(unlocked));
+    store.set('ember-stars', JSON.stringify(starsByLevel));
+    store.set('ember-unlocked', String(unlocked));
     burst(VW / 2, 300, 90, ['#ffb347', '#ff7847', '#ffe9a8', '#7be0a3']);
     sfx('win');
   } else sfx('lose');
@@ -413,7 +429,16 @@ function drawTitle(now) {
 }
 
 function drawPlay(now) {
-  text(`${t().level} ${g.levelIndex + 1} · ${t().lvNames[g.levelIndex]}`, 36, 44, 30, '#ffe9a8', 'left', 850);
+  // Level title must never run under the centered turn pill (x 500..780):
+  // shrink the font until it fits the left slot (long ES names included).
+  const lvTitle = `${t().level} ${g.levelIndex + 1} · ${t().lvNames[g.levelIndex]}`;
+  let lvSize = 30;
+  ctx.font = `850 ${lvSize}px "Segoe UI",system-ui,"Microsoft JhengHei",sans-serif`;
+  while (lvSize > 16 && ctx.measureText(lvTitle).width > 448) {
+    lvSize -= 2;
+    ctx.font = `850 ${lvSize}px "Segoe UI",system-ui,"Microsoft JhengHei",sans-serif`;
+  }
+  text(lvTitle, 36, 44, lvSize, '#ffe9a8', 'left', 850);
   text(`${t().turn} ${g.turn}`, 36, 82, 22, '#cfc2f2', 'left', 700);
   const phase = anim ? t().enemyTurn : t().yourTurn;
   ctx.fillStyle = anim ? 'rgba(255,93,93,.2)' : 'rgba(87,199,255,.2)';
@@ -494,7 +519,7 @@ function drawFloats(now) {
   ctx.globalAlpha = 1;
   if (toast && now < toastUntil) {
     ctx.fillStyle = 'rgba(16,9,36,.9)'; rr(VW / 2 - 130, 84, 260, 48, 24); ctx.fill();
-    text(toast, VW / 2, 109, 23, '#b8ffc9', 'center', 800);
+    text(toast, VW / 2, 109, 23, toastOk ? '#b8ffc9' : '#ffb3b3', 'center', 800);
   }
 }
 
@@ -514,6 +539,9 @@ function render(now) {
 // ---------- enemy turn sequencing ----------
 setInterval(() => {
   if (!anim || performance.now() < anim.at) return;
+  // Leaving the battle (menu) cancels a pending enemy turn: enemies must
+  // never act, or jump to the result screen, from outside the play screen.
+  if (screen !== 'play' || !g) { anim = null; return; }
   if (anim.kind === 'enemy') {
     const before = new Map(g.units.map(u => [u.uid, { x: u.x, y: u.y, hp: u.hp }]));
     const events = L.applyEnemyTurn(g);
@@ -585,7 +613,7 @@ function onTap(px, py) {
 function handleButton(id) {
   if (id.startsWith('lang:')) {
     lang = id.slice(5);
-    localStorage.setItem('ember-lang', lang);
+    store.set('ember-lang', lang);
     applyLang();
     sfx('select'); return;
   }
@@ -593,12 +621,16 @@ function handleButton(id) {
   if (id === 'endTurn') endTurn();
   else if (id === 'restart' || id === 'retry') { startLevel(g.levelIndex); sfx('turn'); }
   else if (id === 'next') { startLevel(Math.min(4, g.levelIndex + 1)); sfx('turn'); }
-  else if (id === 'menu') { screen = 'title'; deselect(); }
+  else if (id === 'menu') { anim = null; screen = 'title'; deselect(); }
   else if (id === 'mute') { muted = !muted; if (!muted) sfx('select'); }
   else if (id === 'share') {
     const line = t().winLine(g.levelIndex + 1, g.turn, L.stars(g));
-    if (navigator.clipboard) navigator.clipboard.writeText(line).catch(() => {});
-    toast = t().copied; toastUntil = performance.now() + 1800;
+    // Honest feedback: only claim success when the copy actually landed.
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(line)
+        .then(() => showToast(t().copied, true))
+        .catch(() => showToast(t().copyFail, false));
+    } else showToast(t().copyFail, false);
   }
 }
 
@@ -631,5 +663,6 @@ if (shot === 'play' || shot === 'attack') {
   startLevel(Math.min(4, Math.max(0, Number(params.get('level')) - 1)), Number(params.get('seed') || 42));
 }
 window.__ember = { L, get g() { return g; }, startLevel, select, onTap, endTurn,
-  get screen() { return screen; }, setLang: c => { lang = c; applyLang(); } };
+  get screen() { return screen; }, get toast() { return toast; },
+  setLang: c => { lang = c; applyLang(); } };
 requestAnimationFrame(render);
